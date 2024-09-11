@@ -5,8 +5,8 @@ https://gitlab.com/cursos_so/2024s2
 
 | Nombre y Apellido  |      Mail                       |     usuario Gitlab    |
 |------------------- |-------------------------------- |---------------------- |
-|                    |                                 |                       |
-|                    |                                 |                       |
+| Monteros Ruben     | monterosrubendario@gmail.com    | 01R4D                 |
+| Díaz Marcos        | ma.nahuel.d@gmail.com           | Markosuuu             |
 
 
 

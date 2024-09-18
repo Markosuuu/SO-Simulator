@@ -97,17 +97,23 @@ class KillInterruptionHandler(AbstractInterruptionHandler):
 
     def execute(self, irq):
         log.logger.info(" Program Finished ")
-        HARDWARE.cpu.pc = -1  ## dejamos el CPU IDLE
+        if self.kernel.has_more_programs():
+            self.kernel.run(self.kernel.ready_queue.pop(0))
+        else:
+            HARDWARE.cpu.pc = -1
 
 class IoInInterruptionHandler(AbstractInterruptionHandler):
 
     def execute(self, irq):
         operation = irq.parameters
-        pcb = {'pc': HARDWARE.cpu.pc} # porque hacemos esto ???
-        HARDWARE.cpu.pc = -1   ## dejamos el CPU IDLE
+        pcb = {'pc': HARDWARE.cpu.pc}
+        
+        if self.kernel.has_more_programs():
+            self.kernel.run(self.kernel.ready_queue.pop(0))
+        else:
+            HARDWARE.cpu.pc = -1
         self.kernel.ioDeviceController.runOperation(pcb, operation)
         log.logger.info(self.kernel.ioDeviceController)
-
 
 class IoOutInterruptionHandler(AbstractInterruptionHandler):
 
@@ -116,11 +122,19 @@ class IoOutInterruptionHandler(AbstractInterruptionHandler):
         HARDWARE.cpu.pc = pcb['pc']
         log.logger.info(self.kernel.ioDeviceController)
 
+class NewInterruptionHandler(AbstractInterruptionHandler):
+    
+    def execute(self, irq):
+        pcb = {'pc': 0}
+        log.logger.info(" Program create ")
+
 
 # emulates the core of an Operative System
 class Kernel():
 
     def __init__(self):
+        self._ready_queue = []
+
         ## setup interruption handlers
         killHandler = KillInterruptionHandler(self)
         HARDWARE.interruptVector.register(KILL_INTERRUPTION_TYPE, killHandler)
@@ -130,7 +144,10 @@ class Kernel():
 
         ioOutHandler = IoOutInterruptionHandler(self)
         HARDWARE.interruptVector.register(IO_OUT_INTERRUPTION_TYPE, ioOutHandler)
-
+        
+        newHandler = NewInterruptionHandler(self)
+        HARDWARE.interruptVector.register(NEW_INTERRUPTION_TYPE, newHandler)
+        
         ## controls the Hardware's I/O Device
         self._ioDeviceController = IoDeviceController(HARDWARE.ioDevice)
 
@@ -148,13 +165,23 @@ class Kernel():
 
     ## emulates a "system call" for programs execution
     def run(self, program):
-        self.load_program(program)
-        log.logger.info("\n Executing program: {name}".format(name=program.name))
-        log.logger.info(HARDWARE)
-
+        newIRQ = IRQ(NEW_INTERRUPTION_TYPE, program)
+        HARDWARE.interruptVector.handle(newIRQ)
+        
         # set CPU program counter at program's first intruction
         HARDWARE.cpu.pc = 0
 
+        ## Fix here
+        if HARDWARE.cpu.pc != -1:
+            self.load_program(program)
+            log.logger.info("\n Executing program: {name}".format(name=program.name))
+            log.logger.info(HARDWARE)
+        else:
+            self._ready_queue.append(program)
+            log.logger.info(HARDWARE)
+
+    def has_more_programs(self):
+        return len(self._ready_queue) > 0
 
     def __repr__(self):
         return "Kernel "

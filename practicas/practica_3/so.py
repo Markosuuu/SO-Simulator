@@ -97,8 +97,13 @@ class KillInterruptionHandler(AbstractInterruptionHandler):
 
     def execute(self, irq):
         log.logger.info(" Program Finished ")
+        pid = self.kernel.runningPId
+        pcb = self.kernel.pcbTable.get(pid)
+        newPId = self.kernel.waiting_queue[0]
+
         if self.kernel.has_more_programs():
-            self.kernel.run(self.kernel.ready_queue.pop(0))
+            self.kernel.dispatcher.save(pcb)
+            self.kernel.dispatcher.load(newPId)
         else:
             HARDWARE.cpu.pc = -1
 
@@ -106,12 +111,20 @@ class IoInInterruptionHandler(AbstractInterruptionHandler):
 
     def execute(self, irq):
         operation = irq.parameters
-        pcb = {'pc': HARDWARE.cpu.pc}
-        
+        pid = self.kernel.runningPId
+
+        # PCB del programa running
+        pcb = self.kernel.pcbTable.get(pid)
+
+        newPId = self.kernel.ready_queue[0]
+        newPCB = self.kernel.pcbTable.get(newPId)
+
         if self.kernel.has_more_programs():
-            self.kernel.run(self.kernel.ready_queue.pop(0))
+            self.kernel.dispatcher.save(pcb)
+            self.kernel.dispatcher.load(newPCB)
         else:
             HARDWARE.cpu.pc = -1
+        
         self.kernel.ioDeviceController.runOperation(pcb, operation)
         log.logger.info(self.kernel.ioDeviceController)
 
@@ -119,21 +132,136 @@ class IoOutInterruptionHandler(AbstractInterruptionHandler):
 
     def execute(self, irq):
         pcb = self.kernel.ioDeviceController.getFinishedPCB()
-        HARDWARE.cpu.pc = pcb['pc']
+        HARDWARE.cpu.pc = pcb.pc
+
+        log.logger.info(pcb)
+
+        if HARDWARE.cpu.pc == -1:
+            self.kernel.dispatcher.load(pcb)
+        else:
+            self.kernel.ready_queue.append(pcb.pid)
+
+
         log.logger.info(self.kernel.ioDeviceController)
 
 class NewInterruptionHandler(AbstractInterruptionHandler):
     
     def execute(self, irq):
-        pcb = {'pc': 0}
-        log.logger.info(" Program create ")
+        
+        program = irq.parameters
 
+        baseDir = self.kernel.loader.load(program)
+        
+        pcb = PCB(baseDir)
+
+        pid = self.kernel.pcbTable.add(pcb)
+
+        log.logger.info(" Program create ")
+        
+        if HARDWARE.cpu.pc == -1:
+            HARDWARE.cpu.pc = 0
+            self.kernel.runningPId = pid
+            log.logger.info("\n Executing program: {name}".format(name=program.name))
+        else:
+            self.kernel.ready_queue.append(pid)
+
+        log.logger.info(HARDWARE)
+
+class PCB():
+    def __init__(self, baseDir):
+        self._baseDir = baseDir
+        self._pc = 0
+        # Implementar PID
+        # Implementar state
+        # path
+
+    @property
+    def baseDir(self):
+        return self._baseDir
+    
+    @property
+    def pc(self):
+        return self._pc
+    
+    @pc.setter
+    def pc(self, pc):
+        self._pc = pc
+
+class PCBTable():
+    def __init__(self):
+        self._table = dict()
+        self._pid = 0
+    
+    @property
+    def table(self):
+        return self._table
+    
+
+    def add(self, pcb):
+        self._pid = self.getNewPID()
+        self.table[self._pid] = pcb
+        return self._pid
+
+    def get(self, pid):
+        return self._table[pid]
+
+    def remove(self, pid):
+        pass
+        del self._table[pid]
+    
+    def getNewPID(self):
+        self._pid += 1
+        return self._pid
+
+    '''
+    remove(pid)
+    runningPCB
+    '''
+
+class Loader():
+    def __init__(self):
+        self._freeMemoryPointer = 0
+        # freeMemoryPointer
+    
+    def load(self, program):
+        # loads the program in main memory
+        progSize = len(program.instructions)
+
+        maxDir = self._freeMemoryPointer + progSize
+
+        baseDir = self._freeMemoryPointer
+
+        for index in range(0, progSize):
+            inst = program.instructions[index]
+            HARDWARE.memory.write(index + baseDir, inst)
+
+        self._freeMemoryPointer = maxDir
+
+        return baseDir
+
+class Dispatcher():
+
+    def __init__(self, kernel):
+        self._kernel = kernel
+
+
+    def load(self, pcb):
+        HARDWARE.cpu.pc = pcb.pc
+        HARDWARE.mmu.baseDir = pcb.baseDir
+
+    def save(self, pcb):
+        pcb.pc = HARDWARE.cpu.pc
+        HARDWARE.cpu.pc = 0
 
 # emulates the core of an Operative System
 class Kernel():
 
     def __init__(self):
         self._ready_queue = []
+        self._loader = Loader()
+        self._pcbTable = PCBTable()
+        self._dispatcher = Dispatcher(self)
+        self._runningPId = -1
 
         ## setup interruption handlers
         killHandler = KillInterruptionHandler(self)
@@ -156,32 +284,39 @@ class Kernel():
     def ioDeviceController(self):
         return self._ioDeviceController
 
-    def load_program(self, program):
-        # loads the program in main memory
-        progSize = len(program.instructions)
-        for index in range(0, progSize):
-            inst = program.instructions[index]
-            HARDWARE.memory.write(index, inst)
+    @property
+    def ready_queue(self):
+        return self._ready_queue
+
+    @property
+    def loader(self):
+        return self._loader
+    
+    @property
+    def pcbTable(self):
+        return self._pcbTable
+    
+    @property
+    def dispatcher(self):
+        return self._dispatcher
+
+    @property
+    def runningPId(self):
+        return self._runningPId
+    
+    @runningPId.setter
+    def runningPId(self, pid):
+        self._runningPId = pid
+
 
     ## emulates a "system call" for programs execution
     def run(self, program):
         newIRQ = IRQ(NEW_INTERRUPTION_TYPE, program)
         HARDWARE.interruptVector.handle(newIRQ)
         
-        # set CPU program counter at program's first intruction
-        HARDWARE.cpu.pc = 0
-
-        ## Fix here
-        if HARDWARE.cpu.pc != -1:
-            self.load_program(program)
-            log.logger.info("\n Executing program: {name}".format(name=program.name))
-            log.logger.info(HARDWARE)
-        else:
-            self._ready_queue.append(program)
-            log.logger.info(HARDWARE)
-
     def has_more_programs(self):
         return len(self._ready_queue) > 0
 
     def __repr__(self):
         return "Kernel "
+

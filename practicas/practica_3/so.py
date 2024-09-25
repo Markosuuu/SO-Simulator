@@ -99,11 +99,13 @@ class KillInterruptionHandler(AbstractInterruptionHandler):
         log.logger.info(" Program Finished ")
         pid = self.kernel.runningPId
         pcb = self.kernel.pcbTable.get(pid)
-        newPId = self.kernel.waiting_queue[0]
+        nextPId = self.kernel.ready_queue[0]
+
+        nextPCB = self.kernel.pcbTable.get(nextPId)
 
         if self.kernel.has_more_programs():
             self.kernel.dispatcher.save(pcb)
-            self.kernel.dispatcher.load(newPId)
+            self.kernel.dispatcher.load(nextPCB)
         else:
             HARDWARE.cpu.pc = -1
 
@@ -116,7 +118,7 @@ class IoInInterruptionHandler(AbstractInterruptionHandler):
         # PCB del programa running
         pcb = self.kernel.pcbTable.get(pid)
 
-        newPId = self.kernel.ready_queue[0]
+        newPId = self.kernel.ready_queue.pop(0)
         newPCB = self.kernel.pcbTable.get(newPId)
 
         if self.kernel.has_more_programs():
@@ -134,14 +136,13 @@ class IoOutInterruptionHandler(AbstractInterruptionHandler):
         pcb = self.kernel.ioDeviceController.getFinishedPCB()
         HARDWARE.cpu.pc = pcb.pc
 
-        log.logger.info(pcb)
-
         if HARDWARE.cpu.pc == -1:
             self.kernel.dispatcher.load(pcb)
         else:
-            self.kernel.ready_queue.append(pcb.pid)
+            self.kernel.ready_queue.append(pcb.pId)
 
 
+        log.logger.info(self.kernel.ready_queue)
         log.logger.info(self.kernel.ioDeviceController)
 
 class NewInterruptionHandler(AbstractInterruptionHandler):
@@ -151,10 +152,11 @@ class NewInterruptionHandler(AbstractInterruptionHandler):
         program = irq.parameters
 
         baseDir = self.kernel.loader.load(program)
-        
-        pcb = PCB(baseDir)
 
-        pid = self.kernel.pcbTable.add(pcb)
+        pid = self.kernel.pcbTable.getNewPID()
+        pcb = PCB(baseDir, pid)
+
+        self.kernel.pcbTable.add(pcb)
 
         log.logger.info(" Program create ")
         
@@ -168,10 +170,10 @@ class NewInterruptionHandler(AbstractInterruptionHandler):
         log.logger.info(HARDWARE)
 
 class PCB():
-    def __init__(self, baseDir):
+    def __init__(self, baseDir, pId):
         self._baseDir = baseDir
         self._pc = 0
-        # Implementar PID
+        self._pId = pId
         # Implementar state
         # path
 
@@ -187,6 +189,10 @@ class PCB():
     def pc(self, pc):
         self._pc = pc
 
+    @property
+    def pId(self):
+        return self._pId
+
 class PCBTable():
     def __init__(self):
         self._table = dict()
@@ -195,12 +201,9 @@ class PCBTable():
     @property
     def table(self):
         return self._table
-    
 
     def add(self, pcb):
-        self._pid = self.getNewPID()
-        self.table[self._pid] = pcb
-        return self._pid
+        self.table[pcb.pId] = pcb
 
     def get(self, pid):
         return self._table[pid]
@@ -220,8 +223,8 @@ class PCBTable():
 
 class Loader():
     def __init__(self):
-        self._freeMemoryPointer = 0
         # freeMemoryPointer
+        self._freeMemoryPointer = 0
     
     def load(self, program):
         # loads the program in main memory

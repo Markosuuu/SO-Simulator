@@ -3,7 +3,11 @@
 from hardware import *
 import log
 
-
+NEW_STATE = '#NEW'
+READY_STATE = '#READY'
+WAITING_STATE = '#WAITING'
+RUNNING_STATE = '#RUNNING'
+TERMINATED_STATE = '#TERMINATED'
 
 ## emulates a compiled program
 class Program():
@@ -98,13 +102,16 @@ class KillInterruptionHandler(AbstractInterruptionHandler):
     def execute(self, irq):
         log.logger.info(" Program Finished ")
         pid = self.kernel.runningPId
-        pcb = self.kernel.pcbTable.get(pid)
-        nextPId = self.kernel.ready_queue[0]
 
-        nextPCB = self.kernel.pcbTable.get(nextPId)
+
+        pcb = self.kernel.pcbTable.get(pid)
+        self.kernel.dispatcher.save(pcb)
+        pcb.state = TERMINATED_STATE
+        self.kernel.pcbTable.remove(pid)
 
         if self.kernel.has_more_programs():
-            self.kernel.dispatcher.save(pcb)
+            nextPId = self.kernel.ready_queue.pop(0)
+            nextPCB = self.kernel.pcbTable.get(nextPId)
             self.kernel.dispatcher.load(nextPCB)
         else:
             HARDWARE.cpu.pc = -1
@@ -118,11 +125,12 @@ class IoInInterruptionHandler(AbstractInterruptionHandler):
         # PCB del programa running
         pcb = self.kernel.pcbTable.get(pid)
 
-        newPId = self.kernel.ready_queue.pop(0)
-        newPCB = self.kernel.pcbTable.get(newPId)
-
+        self.kernel.dispatcher.save(pcb)
+        pcb.state = WAITING_STATE
+        
         if self.kernel.has_more_programs():
-            self.kernel.dispatcher.save(pcb)
+            newPId = self.kernel.ready_queue.pop(0)
+            newPCB = self.kernel.pcbTable.get(newPId)
             self.kernel.dispatcher.load(newPCB)
         else:
             HARDWARE.cpu.pc = -1
@@ -134,15 +142,15 @@ class IoOutInterruptionHandler(AbstractInterruptionHandler):
 
     def execute(self, irq):
         pcb = self.kernel.ioDeviceController.getFinishedPCB()
-        HARDWARE.cpu.pc = pcb.pc
 
         if HARDWARE.cpu.pc == -1:
+            HARDWARE.cpu.pc = pcb.pc
             self.kernel.dispatcher.load(pcb)
+            pcb.state = RUNNING_STATE
         else:
             self.kernel.ready_queue.append(pcb.pId)
+            pcb.state = READY_STATE
 
-
-        log.logger.info(self.kernel.ready_queue)
         log.logger.info(self.kernel.ioDeviceController)
 
 class NewInterruptionHandler(AbstractInterruptionHandler):
@@ -154,7 +162,7 @@ class NewInterruptionHandler(AbstractInterruptionHandler):
         baseDir = self.kernel.loader.load(program)
 
         pid = self.kernel.pcbTable.getNewPID()
-        pcb = PCB(baseDir, pid)
+        pcb = PCB(baseDir, pid, program.name)
 
         self.kernel.pcbTable.add(pcb)
 
@@ -163,19 +171,21 @@ class NewInterruptionHandler(AbstractInterruptionHandler):
         if HARDWARE.cpu.pc == -1:
             HARDWARE.cpu.pc = 0
             self.kernel.runningPId = pid
+            pcb.state = RUNNING_STATE
             log.logger.info("\n Executing program: {name}".format(name=program.name))
         else:
             self.kernel.ready_queue.append(pid)
+            pcb.state = READY_STATE
 
         log.logger.info(HARDWARE)
 
 class PCB():
-    def __init__(self, baseDir, pId):
+    def __init__(self, baseDir, pId, path):
         self._baseDir = baseDir
         self._pc = 0
         self._pId = pId
-        # Implementar state
-        # path
+        self._state = NEW_STATE
+        self._path = path
 
     @property
     def baseDir(self):
@@ -192,6 +202,17 @@ class PCB():
     @property
     def pId(self):
         return self._pId
+    
+    @property
+    def state(self):
+        return self._state
+    
+    @state.setter
+    def state(self, state):
+        self._state = state
+
+    def __repr__(self):
+        return self._path
 
 class PCBTable():
     def __init__(self):
@@ -209,17 +230,11 @@ class PCBTable():
         return self._table[pid]
 
     def remove(self, pid):
-        pass
         del self._table[pid]
     
     def getNewPID(self):
         self._pid += 1
         return self._pid
-
-    '''
-    remove(pid)
-    runningPCB
-    '''
 
 class Loader():
     def __init__(self):
@@ -251,6 +266,7 @@ class Dispatcher():
     def load(self, pcb):
         HARDWARE.cpu.pc = pcb.pc
         HARDWARE.mmu.baseDir = pcb.baseDir
+        self._kernel.runningPId = pcb.pId
 
     def save(self, pcb):
         pcb.pc = HARDWARE.cpu.pc

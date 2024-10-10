@@ -172,6 +172,7 @@ class NewInterruptionHandler(AbstractInterruptionHandler):
             HARDWARE.cpu.pc = 0
             self.kernel.runningPId = pid
             pcb.state = RUNNING_STATE
+            self.kernel.dispatcher.load(pcb)
             log.logger.info("\n Executing program: {name}".format(name=program.name))
         else:
             self.kernel.ready_queue.append(pid)

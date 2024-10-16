@@ -28,8 +28,8 @@ if __name__ == '__main__':
 
     # execute all programs
     kernel.run(prg1, 1)  ## 1 = prioridad del proceso
-    kernel.run(prg2, 2)  ## 2 = prioridad del proceso
-    kernel.run(prg3, 3)  ## 3 = prioridad del proceso
+    kernel.run(prg2, 3)  ## 2 = prioridad del proceso
+    kernel.run(prg3, 2)  ## 3 = prioridad del proceso
 
 
 

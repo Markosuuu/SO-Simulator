@@ -109,7 +109,7 @@ class KillInterruptionHandler(AbstractInterruptionHandler):
         pcb.state = TERMINATED_STATE
         self.kernel.pcbTable.remove(pid)
 
-        if self.kernel.scheduler.has_more_programs():
+        if self.kernel.scheduler.ready_queue:
             nextPId = self.kernel.scheduler.getNext()
             nextPCB = self.kernel.pcbTable.get(nextPId)
 
@@ -129,7 +129,7 @@ class IoInInterruptionHandler(AbstractInterruptionHandler):
         self.kernel.dispatcher.save(pcb)
         pcb.state = WAITING_STATE
         
-        if self.kernel.scheduler.has_more_programs():
+        if self.kernel.scheduler.ready_queue:
             newPId = self.kernel.scheduler.getNext()
             newPCB = self.kernel.pcbTable.get(newPId)
             
@@ -149,8 +149,13 @@ class IoOutInterruptionHandler(AbstractInterruptionHandler):
     def execute(self, irq):
         pcb = self.kernel.ioDeviceController.getFinishedPCB()
 
-        if HARDWARE.cpu.pc == -1 or self.kernel.scheduler.mustExpropiate(self.kernel.runningPId, pcb.pId):
-            HARDWARE.cpu.pc = pcb.pc
+        if self.kernel.scheduler.mustExpropiate(self.kernel.runningPId, pcb.pId):
+            self.kernel.dispatcher.save(self.kernel.runningPId)
+            # HARDWARE.cpu.pc = pcb.pc
+            self.kernel.dispatcher.load(pcb)
+            pcb.state = RUNNING_STATE
+        elif HARDWARE.cpu.pc == -1:
+            # HARDWARE.cpu.pc = pcb.pc
             self.kernel.dispatcher.load(pcb)
             pcb.state = RUNNING_STATE
         else:
@@ -158,6 +163,8 @@ class IoOutInterruptionHandler(AbstractInterruptionHandler):
             pcb.state = READY_STATE
 
         log.logger.info(self.kernel.ioDeviceController)
+
+        log.logger.info(self.kernel.scheduler._ready_queue)
 
 class NewInterruptionHandler(AbstractInterruptionHandler):
     
@@ -173,10 +180,15 @@ class NewInterruptionHandler(AbstractInterruptionHandler):
 
         self.kernel.pcbTable.add(pcb)
 
-        log.logger.info(" Program create ")
-        
-        if HARDWARE.cpu.pc == -1 or self.kernel.scheduler.mustExpropiate(self.kernel.runningPId, pid):
-            HARDWARE.cpu.pc = 0
+        log.logger.info(" Program create ")        
+        if self.kernel.scheduler.mustExpropiate(self.kernel.runningPId, pid):
+            self.kernel.dispatcher.save(self.kernel.runningPId)
+            # HARDWARE.cpu.pc = 0
+            self.kernel.runningPId = pid
+            pcb.state = RUNNING_STATE
+            self.kernel.dispatcher.load(pcb)
+            log.logger.info("\n Executing program: {name}".format(name=program.name))
+        elif HARDWARE.cpu.pc == -1:
             self.kernel.runningPId = pid
             pcb.state = RUNNING_STATE
             self.kernel.dispatcher.load(pcb)
@@ -299,7 +311,7 @@ class AbstractScheduler():
         return self._kernel
     
     def mustExpropiate(self, pidRunning, pidToAdd):
-        return False
+        log.logger.error("-- Subclass responsability {classname}".format(classname=self.__class__.__name__))
 
     def add(self, pcb):
         log.logger.error("-- Subclass responsability {classname}".format(classname=self.__class__.__name__))
@@ -307,13 +319,17 @@ class AbstractScheduler():
     def getNext(self):
         return self._ready_queue.pop(0)
     
-    def has_more_programs(self):
-        return len(self._ready_queue) > 0
+    @property
+    def ready_queue(self):
+        return self._ready_queue
     
 
 class FCFS_Scheduler(AbstractScheduler):
     def add(self, pid):
         self._ready_queue.append(pid)
+
+    def mustExpropiate(self, pidRunning, pidToAdd):
+        return False
 
 class Prio_NoPreemptive_Scheduler(AbstractScheduler):
     
@@ -332,6 +348,9 @@ class Prio_NoPreemptive_Scheduler(AbstractScheduler):
         
         aux_queue1.append(pid)
         self._ready_queue = aux_queue1 + aux_queue2
+    
+    def mustExpropiate(self, pidRunning, pidToAdd):
+        return False
         
 class Prio_Preemptive_Scheduler(AbstractScheduler):
     
@@ -354,11 +373,9 @@ class Prio_Preemptive_Scheduler(AbstractScheduler):
         
         if pidRunning != -1:
             pcbInCPU = self.kernel.pcbTable.get(pidRunning)
-        
+
         pcbToAdd = self.kernel.pcbTable.get(pidToAdd)
-
         return pidRunning == -1 or pcbInCPU.priority > pcbToAdd.priority
-
     
 
 

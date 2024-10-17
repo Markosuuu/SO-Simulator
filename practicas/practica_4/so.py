@@ -96,38 +96,28 @@ class AbstractInterruptionHandler():
     def execute(self, irq):
         log.logger.error("-- EXECUTE MUST BE OVERRIDEN in class {classname}".format(classname=self.__class__.__name__))
 
+    def enteringContextSwitch(self, pcb):
 
-class KillInterruptionHandler(AbstractInterruptionHandler):
-
-    def execute(self, irq):
-        log.logger.info(" Program Finished ")
-        pid = self.kernel.runningPId
-
-
-        pcb = self.kernel.pcbTable.get(pid)
-        self.kernel.dispatcher.save(pcb)
-        pcb.state = TERMINATED_STATE
-        self.kernel.pcbTable.remove(pid)
-
-        if self.kernel.scheduler.ready_queue:
-            nextPId = self.kernel.scheduler.getNext()
-            nextPCB = self.kernel.pcbTable.get(nextPId)
-
-            self.kernel.dispatcher.load(nextPCB)
+        if HARDWARE.cpu.pc == -1:
+            self.kernel.runningPId = pcb.pId
+            pcb.state = RUNNING_STATE
+            self.kernel.dispatcher.load(pcb)
+            log.logger.info("\n Executing program: {name}".format(name=pcb))
+        
+        elif self.kernel.scheduler.mustExpropiate(self.kernel.runningPId, pcb.pId): 
+            self.kernel.dispatcher.save(self.kernel.pcbTable.get(self.kernel.runningPId))
+            self.kernel.scheduler.add(self.kernel.runningPId)
+            self.kernel.runningPId = pcb.pId
+            pcb.state = RUNNING_STATE
+            self.kernel.dispatcher.load(pcb)
+            log.logger.info("\n Executing program: {name}".format(name=pcb))
+        
         else:
-            HARDWARE.cpu.pc = -1
+            self.kernel.scheduler.add(pcb.pId)
+            pcb.state = READY_STATE
 
-class IoInInterruptionHandler(AbstractInterruptionHandler):
-
-    def execute(self, irq):
-        operation = irq.parameters
-        pid = self.kernel.runningPId
-
-        # PCB del programa running
-        pcb = self.kernel.pcbTable.get(pid)
-
+    def leavingContextSwitch(self, pcb):
         self.kernel.dispatcher.save(pcb)
-        pcb.state = WAITING_STATE
         
         if self.kernel.scheduler.ready_queue:
             newPId = self.kernel.scheduler.getNext()
@@ -136,35 +126,43 @@ class IoInInterruptionHandler(AbstractInterruptionHandler):
             self.kernel.dispatcher.load(newPCB)
         else:
             HARDWARE.cpu.pc = -1
+
+class KillInterruptionHandler(AbstractInterruptionHandler):
+
+    def execute(self, irq):
+        log.logger.info(" Program Finished ")
+        pid = self.kernel.runningPId
+        pcb = self.kernel.pcbTable.get(pid)
+        
+        pcb.state = TERMINATED_STATE
+
+        self.kernel.pcbTable.remove(pid)
+        self.leavingContextSwitch(pcb)
+        
+
+class IoInInterruptionHandler(AbstractInterruptionHandler):
+
+    def execute(self, irq):
+        operation = irq.parameters
+        
+        pid = self.kernel.runningPId
+        pcb = self.kernel.pcbTable.get(pid)
+        
+        pcb.state = WAITING_STATE
+        
+        self.leavingContextSwitch(pcb)
         
         self.kernel.ioDeviceController.runOperation(pcb, operation)
         log.logger.info(self.kernel.ioDeviceController)
-
-        log.logger.info(self.kernel.scheduler._ready_queue)
-
-
 
 class IoOutInterruptionHandler(AbstractInterruptionHandler):
 
     def execute(self, irq):
         pcb = self.kernel.ioDeviceController.getFinishedPCB()
 
-        if self.kernel.scheduler.mustExpropiate(self.kernel.runningPId, pcb.pId):
-            self.kernel.dispatcher.save(self.kernel.runningPId)
-            # HARDWARE.cpu.pc = pcb.pc
-            self.kernel.dispatcher.load(pcb)
-            pcb.state = RUNNING_STATE
-        elif HARDWARE.cpu.pc == -1:
-            # HARDWARE.cpu.pc = pcb.pc
-            self.kernel.dispatcher.load(pcb)
-            pcb.state = RUNNING_STATE
-        else:
-            self.kernel.scheduler.add(pcb.pId)
-            pcb.state = READY_STATE
+        self.enteringContextSwitch(pcb)
 
         log.logger.info(self.kernel.ioDeviceController)
-
-        log.logger.info(self.kernel.scheduler._ready_queue)
 
 class NewInterruptionHandler(AbstractInterruptionHandler):
     
@@ -180,26 +178,22 @@ class NewInterruptionHandler(AbstractInterruptionHandler):
 
         self.kernel.pcbTable.add(pcb)
 
-        log.logger.info(" Program create ")        
-        if self.kernel.scheduler.mustExpropiate(self.kernel.runningPId, pid):
-            self.kernel.dispatcher.save(self.kernel.runningPId)
-            # HARDWARE.cpu.pc = 0
-            self.kernel.runningPId = pid
-            pcb.state = RUNNING_STATE
-            self.kernel.dispatcher.load(pcb)
-            log.logger.info("\n Executing program: {name}".format(name=program.name))
-        elif HARDWARE.cpu.pc == -1:
-            self.kernel.runningPId = pid
-            pcb.state = RUNNING_STATE
-            self.kernel.dispatcher.load(pcb)
-            log.logger.info("\n Executing program: {name}".format(name=program.name))
-        else:
-            self.kernel.scheduler.add(pid)
-            pcb.state = READY_STATE
+        log.logger.info(" Program create ")
+
+        self.enteringContextSwitch(pcb)
 
         log.logger.info(HARDWARE)
-        log.logger.info(self.kernel.scheduler._ready_queue)
 
+class TimeoutInterruptionHandler(AbstractInterruptionHandler):
+    
+    def execute(self, irq):
+        pid = self.kernel.runningPId
+        pcb = self.kernel.pcbTable.get(pid)
+
+        if self.kernel.scheduler.ready_queue:
+            self.enteringContextSwitch(pcb)
+        else:
+            HARDWARE.timer.reset()
 
 class PCB():
     def __init__(self, baseDir, pId, path, priority):
@@ -294,6 +288,7 @@ class Dispatcher():
         HARDWARE.cpu.pc = pcb.pc
         HARDWARE.mmu.baseDir = pcb.baseDir
         self._kernel.runningPId = pcb.pId
+        HARDWARE.timer.reset()
         # Debe avisar al timer del quantum para resetearlo
 
     def save(self, pcb):
@@ -322,7 +317,6 @@ class AbstractScheduler():
     @property
     def ready_queue(self):
         return self._ready_queue
-    
 
 class FCFS_Scheduler(AbstractScheduler):
     def add(self, pid):
@@ -377,16 +371,28 @@ class Prio_Preemptive_Scheduler(AbstractScheduler):
         pcbToAdd = self.kernel.pcbTable.get(pidToAdd)
         return pidRunning == -1 or pcbInCPU.priority > pcbToAdd.priority
     
+class RR_Scheduler(AbstractScheduler):
 
+    def __init__(self, kernel):
+        super().__init__(kernel)
+        HARDWARE.timer.quantum = 4
+    
+    def add(self, pid):
+        self._ready_queue.append(pid)
+
+    def mustExpropiate(self, pidRunning, pidToAdd):
+        pass
+        # declarar un setter para mustExpropiate en RR para quantum = time
 
 # emulates the core of an Operative System
 class Kernel():
 
     # Schedulers: 
     # FCFS_Scheduler, Prio_NoPreemptive_Scheduler, Prio_Preemptive_Scheduler, RR_Scheduler
+    # Si el Scheduler es RR, el quantum se define en la clase.
 
     def __init__(self):
-        self._scheduler   = Prio_Preemptive_Scheduler(self)
+        self._scheduler   = RR_Scheduler(self)
         self._loader      = Loader()
         self._pcbTable    = PCBTable()
         self._dispatcher  = Dispatcher(self)
@@ -405,6 +411,9 @@ class Kernel():
         newHandler = NewInterruptionHandler(self)
         HARDWARE.interruptVector.register(NEW_INTERRUPTION_TYPE, newHandler)
         
+        timeOutHandler = TimeoutInterruptionHandler(self)
+        HARDWARE.interruptVector.register(TIMEOUT_INTERRUPTION_TYPE, timeOutHandler)
+
         ## controls the Hardware's I/O Device
         self._ioDeviceController = IoDeviceController(HARDWARE.ioDevice)
 

@@ -3,10 +3,10 @@
 from hardware import *
 import log
 
-NEW_STATE = '#NEW'
-READY_STATE = '#READY'
-WAITING_STATE = '#WAITING'
-RUNNING_STATE = '#RUNNING'
+NEW_STATE        = '#NEW'
+READY_STATE      = '#READY'
+WAITING_STATE    = '#WAITING'
+RUNNING_STATE    = '#RUNNING'
 TERMINATED_STATE = '#TERMINATED'
 
 ## emulates a compiled program
@@ -138,7 +138,6 @@ class KillInterruptionHandler(AbstractInterruptionHandler):
 
         self.kernel.pcbTable.remove(pid)
         self.leavingContextSwitch(pcb)
-        
 
 class IoInInterruptionHandler(AbstractInterruptionHandler):
 
@@ -174,7 +173,17 @@ class NewInterruptionHandler(AbstractInterruptionHandler):
         baseDir = self.kernel.loader.load(program)
 
         pid = self.kernel.pcbTable.getNewPID()
-        pcb = PCB(baseDir, pid, program.name, priority)
+        pcb_Properties = {
+            'baseDir': baseDir,
+            'pid': pid,
+            'path': program.name, 
+            'originalPriority': priority,
+            'entryTick': HARDWARE.clock.currentTick
+        }
+
+        # pcb = PCB(baseDir, pid, program.name, priority)
+
+        pcb = PCB(pcb_Properties)
 
         self.kernel.pcbTable.add(pcb)
 
@@ -191,18 +200,35 @@ class TimeoutInterruptionHandler(AbstractInterruptionHandler):
         pcb = self.kernel.pcbTable.get(pid)
 
         if self.kernel.scheduler.ready_queue:
-            self.enteringContextSwitch(pcb)
+            self.kernel.scheduler.setMustExpropiate(True)
+            self.leavingContextSwitch(pcb)
+            self.kernel.scheduler.setMustExpropiate(False)
+            self.kernel.scheduler.add(pcb.pId)
+            pcb.state = READY_STATE
         else:
             HARDWARE.timer.reset()
 
+class StatInterruptionHandler(AbstractInterruptionHandler):
+    def execute(self, irq):
+        readyQueue = self.kernel.scheduler.ready_queue
+
+        for pid in readyQueue:
+            pcb = self.kernel.pcbTable.get(pid)
+
+            if (HARDWARE.clock.currentTick - pcb.entryTick) % self.kernel.scheduler.agingValue == 0 and pcb.actualPriority > 0:
+                pcb.actualPriority -= 1
+
 class PCB():
-    def __init__(self, baseDir, pId, path, priority):
-        self._baseDir = baseDir
-        self._pc = 0
-        self._pId = pId
-        self._state = NEW_STATE
-        self._path = path
-        self._priority = priority
+
+    def __init__(self, properties):
+        self._baseDir          = properties['baseDir']
+        self._pc               = 0
+        self._pId              = properties['pid']
+        self._state            = NEW_STATE
+        self._path             = properties['path']
+        self._originalPriority = properties['originalPriority']
+        self._actualPriority   = self._originalPriority
+        self._entryTick        = properties['entryTick']
 
 
     @property
@@ -230,8 +256,20 @@ class PCB():
         self._state = state
 
     @property
-    def priority(self):
-        return self._priority
+    def originalPriority(self):
+        return self._originalPriority
+
+    @property
+    def actualPriority(self):
+        return self._actualPriority
+
+    @actualPriority.setter
+    def actualPriority(self, actualValue):
+        self._actualPriority = actualValue
+
+    @property
+    def entryTick(self):
+        return self._entryTick
 
     def __repr__(self):
         return self._path
@@ -299,7 +337,8 @@ class AbstractScheduler():
     
     def __init__(self, kernel):
         self._ready_queue = []
-        self._kernel = kernel
+        self._kernel      = kernel
+        self._agingValue  = 5
 
     @property
     def kernel(self):
@@ -318,6 +357,10 @@ class AbstractScheduler():
     def ready_queue(self):
         return self._ready_queue
 
+    @property
+    def agingValue(self):
+        return self._agingValue
+
 class FCFS_Scheduler(AbstractScheduler):
     def add(self, pid):
         self._ready_queue.append(pid)
@@ -327,9 +370,13 @@ class FCFS_Scheduler(AbstractScheduler):
 
 class Prio_NoPreemptive_Scheduler(AbstractScheduler):
     
-    
+    # def __init__(self, kernel):
+    #     super().__init__(kernel)
+    #     self._agingValue = 5
+
     def add(self, pid):
         newPCB = self.kernel.pcbTable.get(pid)
+        newPCB.actualPriority = newPCB.originalPriority
 
         aux_queue1 = []
         aux_queue2 = self._ready_queue
@@ -337,7 +384,7 @@ class Prio_NoPreemptive_Scheduler(AbstractScheduler):
         for id in self._ready_queue:
             pcb = self.kernel.pcbTable.get(id)
 
-            if pcb.priority < newPCB.priority:
+            if pcb.actualPriority < newPCB.actualPriority:
                 aux_queue1.append(aux_queue2.pop(0))
         
         aux_queue1.append(pid)
@@ -347,7 +394,11 @@ class Prio_NoPreemptive_Scheduler(AbstractScheduler):
         return False
         
 class Prio_Preemptive_Scheduler(AbstractScheduler):
-    
+
+    # def __init__(self, kernel):
+    #     super().__init__(kernel)
+    #     self._agingValue = 5
+
     def add(self, pid):
         newPCB = self.kernel.pcbTable.get(pid)
 
@@ -357,7 +408,7 @@ class Prio_Preemptive_Scheduler(AbstractScheduler):
         for id in self._ready_queue:
             pcb = self.kernel.pcbTable.get(id)
 
-            if pcb.priority < newPCB.priority:
+            if pcb.actualPriority < newPCB.actualPriority:
                 aux_queue1.append(aux_queue2.pop(0))
         
         aux_queue1.append(pid)
@@ -369,19 +420,25 @@ class Prio_Preemptive_Scheduler(AbstractScheduler):
             pcbInCPU = self.kernel.pcbTable.get(pidRunning)
 
         pcbToAdd = self.kernel.pcbTable.get(pidToAdd)
-        return pidRunning == -1 or pcbInCPU.priority > pcbToAdd.priority
+        return pidRunning == -1 or pcbInCPU.actualPriority > pcbToAdd.actualPriority
     
 class RR_Scheduler(AbstractScheduler):
 
     def __init__(self, kernel):
         super().__init__(kernel)
         HARDWARE.timer.quantum = 4
+        self._mustExpropiate   = False
+
     
     def add(self, pid):
         self._ready_queue.append(pid)
 
     def mustExpropiate(self, pidRunning, pidToAdd):
-        pass
+        return self._mustExpropiate
+    
+    def setMustExpropiate(self, value):
+        self._mustExpropiate = value
+
         # declarar un setter para mustExpropiate en RR para quantum = time
 
 # emulates the core of an Operative System
@@ -390,13 +447,15 @@ class Kernel():
     # Schedulers: 
     # FCFS_Scheduler, Prio_NoPreemptive_Scheduler, Prio_Preemptive_Scheduler, RR_Scheduler
     # Si el Scheduler es RR, el quantum se define en la clase.
+    # Si el Scheduler es Prio, el aging se define en la clase.
 
     def __init__(self):
-        self._scheduler   = RR_Scheduler(self)
+        self._scheduler   = FCFS_Scheduler(self)
         self._loader      = Loader()
         self._pcbTable    = PCBTable()
         self._dispatcher  = Dispatcher(self)
         self._runningPId  = -1
+        HARDWARE.cpu.enable_stats = True
 
         ## setup interruption handlers
         killHandler = KillInterruptionHandler(self)
@@ -413,10 +472,12 @@ class Kernel():
         
         timeOutHandler = TimeoutInterruptionHandler(self)
         HARDWARE.interruptVector.register(TIMEOUT_INTERRUPTION_TYPE, timeOutHandler)
+        
+        statsHandler = StatInterruptionHandler(self)
+        HARDWARE.interruptVector.register(STAT_INTERRUPTION_TYPE, statsHandler)
 
         ## controls the Hardware's I/O Device
         self._ioDeviceController = IoDeviceController(HARDWARE.ioDevice)
-
 
     @property
     def ioDeviceController(self):

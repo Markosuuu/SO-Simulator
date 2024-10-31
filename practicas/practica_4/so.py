@@ -181,8 +181,6 @@ class NewInterruptionHandler(AbstractInterruptionHandler):
             'entryTick': HARDWARE.clock.currentTick
         }
 
-        # pcb = PCB(baseDir, pid, program.name, priority)
-
         pcb = PCB(pcb_Properties)
 
         self.kernel.pcbTable.add(pcb)
@@ -210,6 +208,9 @@ class TimeoutInterruptionHandler(AbstractInterruptionHandler):
 
 class StatInterruptionHandler(AbstractInterruptionHandler):
     def execute(self, irq):
+        pass
+
+        '''
         readyQueue = self.kernel.scheduler.ready_queue
 
         for pid in readyQueue:
@@ -217,6 +218,7 @@ class StatInterruptionHandler(AbstractInterruptionHandler):
 
             if (HARDWARE.clock.currentTick - pcb.entryTick) % self.kernel.scheduler.agingValue == 0 and pcb.actualPriority > 0:
                 pcb.actualPriority -= 1
+        '''
 
 class PCB():
 
@@ -327,8 +329,7 @@ class Dispatcher():
         HARDWARE.mmu.baseDir = pcb.baseDir
         self._kernel.runningPId = pcb.pId
         HARDWARE.timer.reset()
-        # Debe avisar al timer del quantum para resetearlo
-
+        
     def save(self, pcb):
         pcb.pc = HARDWARE.cpu.pc
         HARDWARE.cpu.pc = 0
@@ -368,51 +369,38 @@ class FCFS_Scheduler(AbstractScheduler):
     def mustExpropiate(self, pidRunning, pidToAdd):
         return False
 
-class Prio_NoPreemptive_Scheduler(AbstractScheduler):
-    
-    # def __init__(self, kernel):
-    #     super().__init__(kernel)
-    #     self._agingValue = 5
+class Abstract_Prio_Scheduler(AbstractScheduler):
+
+    def __init__(self, kernel):
+        super().__init__(kernel)
+        self._ready_queue = dict()
 
     def add(self, pid):
         newPCB = self.kernel.pcbTable.get(pid)
         newPCB.actualPriority = newPCB.originalPriority
 
-        aux_queue1 = []
-        aux_queue2 = self._ready_queue
+        try:
+            self._ready_queue[newPCB.actualPriority]
+        except KeyError:
+            self._ready_queue[newPCB.actualPriority] = [pid]
+        else:
+            self._ready_queue[newPCB.actualPriority].append(pid)
 
-        for id in self._ready_queue:
-            pcb = self.kernel.pcbTable.get(id)
+    def getNext(self):
+        for priority in sorted(self._ready_queue.keys()):
+            if self._ready_queue[priority]:
+                return self._ready_queue[priority].pop(0)
 
-            if pcb.actualPriority < newPCB.actualPriority:
-                aux_queue1.append(aux_queue2.pop(0))
-        
-        aux_queue1.append(pid)
-        self._ready_queue = aux_queue1 + aux_queue2
+    @property
+    def ready_queue(self):
+        return [pid for priority in sorted(self._ready_queue.keys()) for pid in self._ready_queue[priority]]
+
+class Prio_NoPreemptive_Scheduler(Abstract_Prio_Scheduler):
     
     def mustExpropiate(self, pidRunning, pidToAdd):
         return False
         
-class Prio_Preemptive_Scheduler(AbstractScheduler):
-
-    # def __init__(self, kernel):
-    #     super().__init__(kernel)
-    #     self._agingValue = 5
-
-    def add(self, pid):
-        newPCB = self.kernel.pcbTable.get(pid)
-
-        aux_queue1 = []
-        aux_queue2 = self._ready_queue
-
-        for id in self._ready_queue:
-            pcb = self.kernel.pcbTable.get(id)
-
-            if pcb.actualPriority < newPCB.actualPriority:
-                aux_queue1.append(aux_queue2.pop(0))
-        
-        aux_queue1.append(pid)
-        self._ready_queue = aux_queue1 + aux_queue2
+class Prio_Preemptive_Scheduler(Abstract_Prio_Scheduler):
     
     def mustExpropiate(self, pidRunning, pidToAdd):
         

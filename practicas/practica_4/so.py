@@ -208,17 +208,7 @@ class TimeoutInterruptionHandler(AbstractInterruptionHandler):
 
 class StatInterruptionHandler(AbstractInterruptionHandler):
     def execute(self, irq):
-        pass
-
-        '''
-        readyQueue = self.kernel.scheduler.ready_queue
-
-        for pid in readyQueue:
-            pcb = self.kernel.pcbTable.get(pid)
-
-            if (HARDWARE.clock.currentTick - pcb.entryTick) % self.kernel.scheduler.agingValue == 0 and pcb.actualPriority > 0:
-                pcb.actualPriority -= 1
-        '''
+        self.kernel.scheduler.applyAging()
 
 class PCB():
 
@@ -272,6 +262,10 @@ class PCB():
     @property
     def entryTick(self):
         return self._entryTick
+
+    @entryTick.setter
+    def entryTick(self, tick):
+        self._entryTick = tick
 
     def __repr__(self):
         return self._path
@@ -353,6 +347,9 @@ class AbstractScheduler():
 
     def getNext(self):
         return self._ready_queue.pop(0)
+
+    def applyAging(self):
+        pass
     
     @property
     def ready_queue(self):
@@ -378,6 +375,7 @@ class Abstract_Prio_Scheduler(AbstractScheduler):
     def add(self, pid):
         newPCB = self.kernel.pcbTable.get(pid)
         newPCB.actualPriority = newPCB.originalPriority
+        newPCB.entryTick = HARDWARE.clock.currentTick
 
         try:
             self._ready_queue[newPCB.actualPriority]
@@ -390,6 +388,27 @@ class Abstract_Prio_Scheduler(AbstractScheduler):
         for priority in sorted(self._ready_queue.keys()):
             if self._ready_queue[priority]:
                 return self._ready_queue[priority].pop(0)
+
+    def applyAging(self):
+        
+        for pid in self.ready_queue:
+            pcb = self.kernel.pcbTable.get(pid)
+            priority = pcb.actualPriority
+
+            ticksSinceEntry = HARDWARE.clock.currentTick - pcb.entryTick
+            ticksSinceLastAging = ticksSinceEntry % self.kernel.scheduler.agingValue
+
+            if ticksSinceEntry > 0 and ticksSinceLastAging == 0 and priority > 0:
+                self._ready_queue[priority].remove(pid)
+                
+                try:
+                    self._ready_queue[priority - 1]
+                except KeyError:
+                    self._ready_queue[priority - 1] = [pid]
+                else:
+                    self._ready_queue[priority - 1].append(pid)
+
+                pcb.actualPriority -= 1
 
     @property
     def ready_queue(self):
@@ -427,7 +446,6 @@ class RR_Scheduler(AbstractScheduler):
     def setMustExpropiate(self, value):
         self._mustExpropiate = value
 
-        # declarar un setter para mustExpropiate en RR para quantum = time
 
 # emulates the core of an Operative System
 class Kernel():

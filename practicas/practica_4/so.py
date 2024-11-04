@@ -104,16 +104,20 @@ class AbstractInterruptionHandler():
             log.logger.info("\n Executing program: {name}".format(name=pcb))
         
         elif self.kernel.scheduler.mustExpropiate(self.kernel.runningPId, pcb.pId): 
-            self.kernel.dispatcher.save(self.kernel.pcbTable.get(self.kernel.runningPId))
+            PCBRunning = self.kernel.pcbTable.get(self.kernel.runningPId)
+
+            self.kernel.dispatcher.save(PCBRunning)
             self.kernel.scheduler.add(self.kernel.runningPId)
+            PCBRunning.state = READY_STATE
+
             self.kernel.runningPId = pcb.pId
             pcb.state = RUNNING_STATE
             self.kernel.dispatcher.load(pcb)
             log.logger.info("\n Executing program: {name}".format(name=pcb))
         
         else:
-            self.kernel.scheduler.add(pcb.pId)
             pcb.state = READY_STATE
+            self.kernel.scheduler.add(pcb.pId)
 
     def leavingContextSwitch(self, pcb):
         self.kernel.dispatcher.save(pcb)
@@ -122,6 +126,7 @@ class AbstractInterruptionHandler():
             newPId = self.kernel.scheduler.getNext()
             newPCB = self.kernel.pcbTable.get(newPId)
             
+            newPCB.state = RUNNING_STATE
             self.kernel.dispatcher.load(newPCB)
         else:
             HARDWARE.cpu.pc = -1
@@ -135,7 +140,6 @@ class KillInterruptionHandler(AbstractInterruptionHandler):
         
         pcb.state = TERMINATED_STATE
 
-        self.kernel.pcbTable.remove(pid)
         self.leavingContextSwitch(pcb)
 
 class IoInInterruptionHandler(AbstractInterruptionHandler):
@@ -183,6 +187,7 @@ class NewInterruptionHandler(AbstractInterruptionHandler):
         pcb = PCB(pcb_Properties)
 
         self.kernel.pcbTable.add(pcb)
+        self.kernel.gantt.addListPID(pid)
 
         log.logger.info(" Program create ")
 
@@ -208,28 +213,18 @@ class TimeoutInterruptionHandler(AbstractInterruptionHandler):
 class StatInterruptionHandler(AbstractInterruptionHandler):
     def execute(self, irq):
         
+        # Aging
+        self.kernel.scheduler.applyAging()
+        
+        # Gantt
         # state_each_program es una lista de los estados de cada programa en ese tick
         state_each_program = self.kernel.pcbTable.listStatus()
         states_programs = [state[:3] for state in state_each_program]
-        
-        # Los programas no cambian a RUNNING
-        log.logger.info(states_programs) 
-        
+
         tick = HARDWARE.clock.currentTick
         self.kernel.gantt.add(tick, states_programs)
 
         self.kernel.gantt.printGantt()
-
-        '''
-
-        readyQueue = self.kernel.scheduler.ready_queue
-
-        for pid in readyQueue:
-            pcb = self.kernel.pcbTable.get(pid)
-
-            if ( - pcb.entryTick) % self.kernel.scheduler.agingValue == 0 and pcb.actualPriority > 0:
-                pcb.actualPriority -= 1
-        '''
 
 class PCB():
 
@@ -284,6 +279,10 @@ class PCB():
     def entryTick(self):
         return self._entryTick
 
+    @entryTick.setter
+    def entryTick(self, tick):
+        self._entryTick = tick
+
     def __repr__(self):
         return self._path
 
@@ -302,9 +301,6 @@ class PCBTable():
     def get(self, pid):
         return self._table[pid]
 
-    def remove(self, pid):
-        del self._table[pid]
-    
     def getNewPID(self):
         self._pid += 1
         return self._pid
@@ -373,6 +369,9 @@ class AbstractScheduler():
 
     def getNext(self):
         return self._ready_queue.pop(0)
+
+    def applyAging(self):
+        pass
     
     @property
     def ready_queue(self):
@@ -398,6 +397,7 @@ class Abstract_Prio_Scheduler(AbstractScheduler):
     def add(self, pid):
         newPCB = self.kernel.pcbTable.get(pid)
         newPCB.actualPriority = newPCB.originalPriority
+        newPCB.entryTick = HARDWARE.clock.currentTick
 
         try:
             self._ready_queue[newPCB.actualPriority]
@@ -410,6 +410,27 @@ class Abstract_Prio_Scheduler(AbstractScheduler):
         for priority in sorted(self._ready_queue.keys()):
             if self._ready_queue[priority]:
                 return self._ready_queue[priority].pop(0)
+
+    def applyAging(self):
+        
+        for pid in self.ready_queue:
+            pcb = self.kernel.pcbTable.get(pid)
+            priority = pcb.actualPriority
+
+            ticksSinceEntry = HARDWARE.clock.currentTick - pcb.entryTick
+            ticksSinceLastAging = ticksSinceEntry % self.kernel.scheduler.agingValue
+
+            if ticksSinceEntry > 0 and ticksSinceLastAging == 0 and priority > 0:
+                self._ready_queue[priority].remove(pid)
+                
+                try:
+                    self._ready_queue[priority - 1]
+                except KeyError:
+                    self._ready_queue[priority - 1] = [pid]
+                else:
+                    self._ready_queue[priority - 1].append(pid)
+
+                pcb.actualPriority -= 1
 
     @property
     def ready_queue(self):
@@ -451,10 +472,12 @@ class RR_Scheduler(AbstractScheduler):
 
 class Gantt_Chart():
     def __init__(self, kernel):
-        self._kernel = kernel
-        self._PID_List = self._kernel.pcbTable.listPID() # Falla porque al llamar este, siempre arranca vacío
-        self._gantt = {' ': self._PID_List}
+        self._kernel    = kernel
+        self._gantt     = {' ': []}
     
+    def addListPID(self, elem):
+        self._gantt[' '].append(elem)
+
     def add(self, tick, list_Status):
         self._gantt[tick] = list_Status
 
@@ -464,22 +487,6 @@ class Gantt_Chart():
                 self._gantt,   
                 'keys', 
                 "simple"))
-            
-    '''
-    gantt = {' ': programs} # Primer columna, lista de PIDs
-
-    state_each_program = ['R', '*', '*', 'W'] # Cada columna con su estado, debe actualizarse cada tick
-
-    for i in range(0, HARDWARE.Memory.size):
-        gantt[i] = estados_cada_programa # El tamaño de la memoria y cada tick MÍNIMO que va a tardar todo
-
-    # Impresión de la tabla
-    print(tabulate(
-        gantt,   
-        'keys', 
-        "simple"))
-    '''
-
 
 # emulates the core of an Operative System
 class Kernel():
@@ -490,7 +497,7 @@ class Kernel():
     # Si el Scheduler es Prio, el aging se define en la clase.
 
     def __init__(self):
-        self._scheduler   = Prio_NoPreemptive_Scheduler(self)
+        self._scheduler   = RR_Scheduler(self)
         self._loader      = Loader()
         self._pcbTable    = PCBTable()
         self._dispatcher  = Dispatcher(self)

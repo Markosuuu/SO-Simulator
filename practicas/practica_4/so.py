@@ -48,7 +48,6 @@ class Program():
     def __repr__(self):
         return "Program({name}, {instructions})".format(name=self._name, instructions=self._instructions)
 
-
 ## emulates an Input/Output device controller (driver)
 class IoDeviceController():
 
@@ -208,15 +207,27 @@ class TimeoutInterruptionHandler(AbstractInterruptionHandler):
 
 class StatInterruptionHandler(AbstractInterruptionHandler):
     def execute(self, irq):
-        pass
+        
+        # state_each_program es una lista de los estados de cada programa en ese tick
+        state_each_program = self.kernel.pcbTable.listStatus()
+        states_programs = [state[:3] for state in state_each_program]
+        
+        # Los programas no cambian a RUNNING
+        log.logger.info(states_programs) 
+        
+        tick = HARDWARE.clock.currentTick
+        self.kernel.gantt.add(tick, states_programs)
+
+        self.kernel.gantt.printGantt()
 
         '''
+
         readyQueue = self.kernel.scheduler.ready_queue
 
         for pid in readyQueue:
             pcb = self.kernel.pcbTable.get(pid)
 
-            if (HARDWARE.clock.currentTick - pcb.entryTick) % self.kernel.scheduler.agingValue == 0 and pcb.actualPriority > 0:
+            if ( - pcb.entryTick) % self.kernel.scheduler.agingValue == 0 and pcb.actualPriority > 0:
                 pcb.actualPriority -= 1
         '''
 
@@ -278,8 +289,8 @@ class PCB():
 
 class PCBTable():
     def __init__(self):
-        self._table = dict()
-        self._pid = 0
+        self._table   = dict()
+        self._pid     = 0
     
     @property
     def table(self):
@@ -297,6 +308,15 @@ class PCBTable():
     def getNewPID(self):
         self._pid += 1
         return self._pid
+    
+    def listPID(self):
+        return list(self._table.keys())
+
+    def listStatus(self):
+        status_program = []
+        for i in self.listPID():
+            status_program.append(self.table[i].state)
+        return status_program
 
 class Loader():
     def __init__(self):
@@ -429,6 +449,38 @@ class RR_Scheduler(AbstractScheduler):
 
         # declarar un setter para mustExpropiate en RR para quantum = time
 
+class Gantt_Chart():
+    def __init__(self, kernel):
+        self._kernel = kernel
+        self._PID_List = self._kernel.pcbTable.listPID() # Falla porque al llamar este, siempre arranca vacío
+        self._gantt = {' ': self._PID_List}
+    
+    def add(self, tick, list_Status):
+        self._gantt[tick] = list_Status
+
+    def printGantt(self):
+        if HARDWARE.clock.currentTick == HARDWARE.memory.size:
+            print(tabulate(
+                self._gantt,   
+                'keys', 
+                "simple"))
+            
+    '''
+    gantt = {' ': programs} # Primer columna, lista de PIDs
+
+    state_each_program = ['R', '*', '*', 'W'] # Cada columna con su estado, debe actualizarse cada tick
+
+    for i in range(0, HARDWARE.Memory.size):
+        gantt[i] = estados_cada_programa # El tamaño de la memoria y cada tick MÍNIMO que va a tardar todo
+
+    # Impresión de la tabla
+    print(tabulate(
+        gantt,   
+        'keys', 
+        "simple"))
+    '''
+
+
 # emulates the core of an Operative System
 class Kernel():
 
@@ -438,11 +490,12 @@ class Kernel():
     # Si el Scheduler es Prio, el aging se define en la clase.
 
     def __init__(self):
-        self._scheduler   = FCFS_Scheduler(self)
+        self._scheduler   = Prio_NoPreemptive_Scheduler(self)
         self._loader      = Loader()
         self._pcbTable    = PCBTable()
         self._dispatcher  = Dispatcher(self)
         self._runningPId  = -1
+        self._gantt       = Gantt_Chart(self)
         HARDWARE.cpu.enable_stats = True
 
         ## setup interruption handlers
@@ -466,7 +519,7 @@ class Kernel():
 
         ## controls the Hardware's I/O Device
         self._ioDeviceController = IoDeviceController(HARDWARE.ioDevice)
-
+       
     @property
     def ioDeviceController(self):
         return self._ioDeviceController
@@ -495,6 +548,9 @@ class Kernel():
     def runningPId(self, pid):
         self._runningPId = pid
 
+    @property
+    def gantt(self):
+        return self._gantt
 
     ## emulates a "system call" for programs execution
     def run(self, program, priority):
@@ -504,4 +560,3 @@ class Kernel():
 
     def __repr__(self):
         return "Kernel "
-

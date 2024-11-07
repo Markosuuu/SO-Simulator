@@ -187,7 +187,7 @@ class NewInterruptionHandler(AbstractInterruptionHandler):
         pcb = PCB(pcb_Properties)
 
         self.kernel.pcbTable.add(pcb)
-        self.kernel.gantt.addListPID(pid)
+        self.kernel.gantt.addListPID(pcb)
 
         log.logger.info(" Program create ")
 

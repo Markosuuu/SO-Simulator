@@ -13,12 +13,7 @@ TERMINATED_STATE = '#TERMINATED'
 class Program():
 
     def __init__(self, instructions):
-        # self._name = name
         self._instructions = self.expand(instructions)
-
-    # @property
-    # def name(self):
-    #     return self._name
 
     @property
     def instructions(self):
@@ -46,7 +41,6 @@ class Program():
         return expanded
 
     def __repr__(self):
-        # return "Program({name}, {instructions})".format(name=self._name, instructions=self._instructions)
         return "Program({instructions})".format(instructions=self._instructions)
 
 ## emulates an Input/Output device controller (driver)
@@ -176,27 +170,34 @@ class NewInterruptionHandler(AbstractInterruptionHandler):
         priority = irq.parameters['priority']
         path     = irq.parameters['path']
         
-        pageTable = self.kernel.loader.load(program)
+        progSize = len(program.instructions)
 
-        pid = self.kernel.pcbTable.getNewPID()
-        pcb_Properties = {
-            'pid': pid,
-            'path': path,
-            'originalPriority': priority,
-            'entryTick': HARDWARE.clock.currentTick,
-            'pageTable': pageTable
-        }
+        if self._kernel.memoryManager.totalFreeMemory >= progSize:
 
-        pcb = PCB(pcb_Properties)
+            pageTable = self.kernel.loader.load(program)
 
-        self.kernel.pcbTable.add(pcb)
-        self.kernel.gantt.addListPID(pcb)
+            pid = self.kernel.pcbTable.getNewPID()
+            pcb_Properties = {
+                'pid': pid,
+                'path': path,
+                'originalPriority': priority,
+                'entryTick': HARDWARE.clock.currentTick,
+                'pageTable': pageTable
+            }
 
-        log.logger.info(" Program create ")
+            pcb = PCB(pcb_Properties)
 
-        self.enteringContextSwitch(pcb)
+            self.kernel.pcbTable.add(pcb)
+            self.kernel.gantt.addListPID(pcb)
 
-        log.logger.info(HARDWARE)
+            log.logger.info(" Program create ")
+
+            self.enteringContextSwitch(pcb)
+            log.logger.info(HARDWARE)
+        else:
+            log.logger.error("\n--- OUT OF MEMORY FOR {program} ---\n".format(program=program))
+
+
 
 class TimeoutInterruptionHandler(AbstractInterruptionHandler):
     
@@ -214,8 +215,7 @@ class TimeoutInterruptionHandler(AbstractInterruptionHandler):
             HARDWARE.timer.reset()
 
 class StatInterruptionHandler(AbstractInterruptionHandler):
-    def execute(self, irq):
-        
+    def execute(self, irq):        
         # Aging
         self.kernel.scheduler.applyAging()
         
@@ -332,18 +332,17 @@ class Loader():
             necessaryFrames += 1
 
         pageTable = dict()
+
         listFrames = self._kernel.memoryManager.allocFrames(necessaryFrames)
+        for page in range(necessaryFrames):
+            pageTable[page] = listFrames[page]
 
-        if self._kernel.memoryManager.totalFreeMemory >= progSize:
-            for page in range(necessaryFrames):
-                pageTable[page] = listFrames[page]
-
-            for i in range(progSize):
-                inst = program.instructions[i]
-                frameBaseDir = pageTable[i//frameSize] * frameSize
-                offset      = i % frameSize
-                
-                HARDWARE.memory.write(frameBaseDir + offset, inst)
+        for i in range(progSize):
+            inst = program.instructions[i]
+            frameBaseDir = pageTable[i//frameSize] * frameSize
+            offset      = i % frameSize
+            
+            HARDWARE.memory.write(frameBaseDir + offset, inst)
 
         return pageTable
 

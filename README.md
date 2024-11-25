@@ -58,3 +58,30 @@ Detalles:
   Podria refactorizarse en una funcion aparte (por ejemplo en la superclase `AbstractInterruptionHandler` o en `Kernel`) para no repetir código, y llamar en ambos lugares a la misma función. Lo mismo pasa con el final de `KillInterruptionHandler` e `IoInInterruptionHandler`.
   
   La importancia de no repetir código es evitar introducir potenciales errores: por ejemplo si al modificar una de las funciones nos olvidamos de modificar la otra, tendremos comportamientos distintos. Si el código aparece solo una vez, no hay forma de tener comportamientos distintos.
+
+----------------------------------------------------------------
+
+### Práctica 4:
+
+**Aprobada**
+
+Detalles:
+- Esta muy bien
+- Muy bien el Gantt
+- Esta bien implementado el Aging
+- Nada que corregir. Hay algunos detalles de estilo pero son a criterio de cada uno, (por ejemplo, yo resolveria con un `if/else` en lugar de un `try/except/else` [aca](https://gitlab.com/24-s2-13/grupo-13/-/blob/0fe18677c87970aa9a214e30692770ebb6ff4f8f/practicas/practica_4/so.py#L402) y [aca](https://gitlab.com/24-s2-13/grupo-13/-/blob/0fe18677c87970aa9a214e30692770ebb6ff4f8f/practicas/practica_4/so.py#L426))
+  Algo tipo
+  ```python
+        if newPCB.actualPriority in self._ready_queue:
+            self._ready_queue[newPCB.actualPriority].append(pid)
+        else:
+            self._ready_queue[newPCB.actualPriority] = [pid]
+  ```
+
+---------------------------------------------------------------- 
+
+### Práctica 5:
+
+**Entregada**
+
+Correccion pendiente

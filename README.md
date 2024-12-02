@@ -82,6 +82,22 @@ Detalles:
 
 ### Práctica 5:
 
+**Aprobada**
+
+Detalles:
+
+- Esta paginando correctamente
+- Unico detalle, en el [run](https://gitlab.com/24-s2-13/grupo-13/-/blob/72f7a6abf8ba8199b647d2dea6f063529e839f7b/practicas/practica_5/so.py#L618) del kernel, no deberia acceder al fileSystem. Solo deberia pasar el path a la interrupcion para que sea la interrupcion (o el loader) la que interactue con el filesystem. La interrupcion deberia ser un objeto muy pequeño, no tiene sentido transmitir todo el contenido del programa en la misma.
+
+
+---------------------------------------------------------------- 
+
+### Práctica 6:
+
 **Entregada**
 
-Correccion pendiente
+Detalles:
+
+- No deberia cargar ninguna pagina en la interrupcion de New. Solo se cargan paginas al haber un PageFault.
+  Es decir, la primera vez se crea el PCB con la pageTable vacia, sin cargar nada en memoria. Recien al intentar acceder a la primera instruccion se produce el PageFault que carga la primera pagina.
+- Esta pensada la seleccion de victima, pero no implementada (veo la variable `_victim` pero no se settea)

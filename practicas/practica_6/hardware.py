@@ -158,6 +158,7 @@ class MMU():
         self._frameSize = 0
         self._limit = 999
         self._tlb = dict()
+        self._lastUsedFrame = -1
 
     @property
     def limit(self):
@@ -174,6 +175,10 @@ class MMU():
     @frameSize.setter
     def frameSize(self, frameSize):
         self._frameSize = frameSize
+
+    @property
+    def lastUsedFrame(self):
+        return self._lastUsedFrame
 
     def resetTLB(self):
         self._tlb = dict()
@@ -200,7 +205,7 @@ class MMU():
 
 
         ### setear los flags manejados por el MMU para los algoritmos de seleccion de victima
-
+        self._lastUsedFrame = frameId
 
         #
         ##calculamos la direccion fisica resultante

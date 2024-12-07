@@ -167,13 +167,11 @@ class NewInterruptionHandler(AbstractInterruptionHandler):
     
     def execute(self, irq):
         
-        program  = irq.parameters['program']
-        priority = irq.parameters['priority']
         path     = irq.parameters['path']
+        program  = self._kernel.fileSystem.read(path)
+        priority = irq.parameters['priority']
         
         pageTable = dict()
-        frame = self.kernel.loader.load(program, 0)
-
         progSize = len(program.instructions)
         frameSize = HARDWARE.mmu.frameSize
 
@@ -182,10 +180,8 @@ class NewInterruptionHandler(AbstractInterruptionHandler):
         if progSize % frameSize:
             necessaryFrames += 1
 
-            
-        pageTable[0] = frame
-        for i in range(necessaryFrames-1):
-            pageTable[i+1] = None
+        for i in range(necessaryFrames):
+            pageTable[i] = None
 
         pid = self.kernel.pcbTable.getNewPID()
         pcb_Properties = {
@@ -248,9 +244,6 @@ class PageFaultInterruptionHandler(AbstractInterruptionHandler):
         pcbRunning.setPageTable(irq.parameters, frame)
         
         HARDWARE.mmu.setPageFrame(irq.parameters, frame)
-
-
-        log.logger.info(HARDWARE) # BORRAR
 
 class PCB():
 
@@ -354,10 +347,6 @@ class Loader():
     def load(self, program, page):
         
         frameSize = HARDWARE.mmu.frameSize
-
-        if not self._kernel.memoryManager.freeFramesList:
-            victima = self._kernel.memoryManager.lastUsedFrame
-            self._kernel.memoryManager.freeFrames([victima])
 
         frame = self._kernel.memoryManager.allocFrame()
 
@@ -535,12 +524,14 @@ class MemoryManager():
     def __init__(self):
         self._frameSize = HARDWARE.mmu.frameSize
         self._freeFramesList = [i for i in range(HARDWARE.memory.size // self._frameSize)]
-        self._victim = -1
-        self._secondChance = True
 
     def allocFrame(self):
-        self._pointer = self._freeFramesList[0]
-        return self._freeFramesList.pop(0)
+        if self._freeFramesList:
+            frame = self._freeFramesList.pop(0)
+        else:
+            frame = HARDWARE.mmu.lastUsedFrame
+
+        return frame
 
     def freeFrames(self, listFrames):
         self._freeFramesList.extend(listFrames)
@@ -552,10 +543,6 @@ class MemoryManager():
     @property
     def totalFreeMemory(self):
         return len(self._freeFramesList) * self._frameSize
-    
-    @property
-    def lastUsedFrame(self):
-        return self._victim
 
 class FileSystem():
     def __init__(self):
@@ -655,10 +642,8 @@ class Kernel():
 
     ## emulates a "system call" for programs execution
     def run(self, path, priority):
-
-        program = self._fileSystem.read(path)
         
-        parameters = {'program': program, 'priority': priority, 'path': path}
+        parameters = {'priority': priority, 'path': path}
         newIRQ = IRQ(NEW_INTERRUPTION_TYPE, parameters)
         HARDWARE.interruptVector.handle(newIRQ)
 

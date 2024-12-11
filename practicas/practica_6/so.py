@@ -343,6 +343,7 @@ class PCBTable():
 class Loader():
     def __init__(self, kernel):
         self._kernel = kernel
+        self._memoryUsage = [None for i in range(HARDWARE.memory.size // HARDWARE.mmu.frameSize)]
     
     def load(self, program, page):
         
@@ -357,6 +358,17 @@ class Loader():
             offset       = i % frameSize
             
             HARDWARE.memory.write(frameBaseDir + offset, listInstruction[i])
+
+        if not self._memoryUsage[frame] is None:
+            pcb = self._kernel.pcbTable.get(self._memoryUsage[frame]["pid"])
+            pcb.setPageTable(self._memoryUsage[frame]["page"], None)
+
+        frameUsage = {
+            "pid": self._kernel.runningPId,
+            "page": page
+        }
+
+        self._memoryUsage[frame] = frameUsage
 
         return frame
     
@@ -534,7 +546,9 @@ class MemoryManager():
         return frame
 
     def freeFrames(self, listFrames):
-        self._freeFramesList.extend(listFrames)
+        for frame in listFrames:
+            if not frame is None:
+                self._freeFramesList.append(frame)
 
     @property
     def freeFramesList(self):
@@ -564,7 +578,6 @@ class Kernel():
 
     def __init__(self):
         self._scheduler   = Prio_NoPreemptive_Scheduler(self)
-        self._loader      = Loader(self)
         self._pcbTable    = PCBTable()
         self._dispatcher  = Dispatcher(self)
         self._runningPId  = -1
@@ -572,6 +585,7 @@ class Kernel():
         HARDWARE.cpu.enable_stats = True
         
         HARDWARE.mmu.frameSize = 4
+        self._loader        = Loader(self)
         self._memoryManager = MemoryManager()
         self._fileSystem    = FileSystem()
 
